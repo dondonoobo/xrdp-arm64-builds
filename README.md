@@ -1,6 +1,6 @@
 # xrdp ARM64 builds
 
-非公式の xrdp / xorgxrdp Linux ARM64 ビルドです。GitHub Actions で公式リリースソースをビルドし、Tailscale 経由で対象 VPS                           へデプロイします。
+非公式の xrdp / xorgxrdp Linux ARM64 ビルドです。GitHub Actions で公式リリースソースをビルドし、Tailscale 経由で対象 VPS へデプロイします。
 
 ## 動作
 
@@ -36,3 +36,14 @@ Tailscale OAuth クライアントには `auth_keys` の Write 権限と `tag:ci
 - xrdp の再起動を伴うため、実際の RDP ログインも更新後に確認してください。
 - `/etc/xrdp`、証明書、PAM 設定は上書きしません。
 - バックアップは `/var/backups/xrdp-arm64-builds` に保存されます。認証情報を含むため GitHub にはアップロードしません。
+
+## 複数 VPS へのデプロイ
+
+`deploy` は matrix により `vps1` と `vps2` へ順番で適用されます。ビルドは1回だけで、同じ Release アーカイブを両方に配布します。
+
+- 1台目: 既存の `VPS_HOST`、`VPS_USER`、`VPS_PORT`、`VPS_SSH_KEY`、`VPS_HOST_KEY`
+- 2台目: `VPS2_HOST`、`VPS2_USER`、`VPS2_PORT`、`VPS2_SSH_KEY`、`VPS2_HOST_KEY`
+
+2台目にも同じデプロイ用公開鍵を `~/.ssh/authorized_keys` に登録し、`VPS2_HOST_KEY` には2台目の `/etc/ssh/ssh_host_ed25519_key.pub` を設定してください。`VPS2_HOST` には2台目の Tailscale IPv4 アドレスを指定します。カスタム ACL では `tag:ci` から両方の VPS の TCP 22 を許可してください。
+
+両方のデプロイが成功した場合だけ `.xrdp-deployed-versions` が更新されます。どちらかが失敗した場合は、翌日に両方が再試行されます。
