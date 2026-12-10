@@ -88,7 +88,9 @@ jobs:
             build-essential autoconf automake libtool pkg-config check libcmocka-dev nasm \
             curl ca-certificates xz-utils \
             libssl-dev libpam0g-dev libx11-dev libxfixes-dev libxrandr-dev \
-            libjpeg-dev libfuse3-dev libpixman-1-dev libx264-dev xserver-xorg-dev
+            libjpeg-dev libfuse3-dev libpixman-1-dev libx264-dev xserver-xorg-dev \
+            xserver-xorg-core xserver-xorg-legacy xserver-xorg-video-dummy \
+            xserver-xorg-input-libinput x11-utils
 
       - name: 公式ソースを取得して検証
         env:
@@ -141,7 +143,15 @@ jobs:
             --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
             XRDP_CFLAGS="-I$BASE/src/xrdp-${XRDP_VERSION}/common"
           make -j"$(nproc)"
-          make -j"$(nproc)" check
+          if ! make -j"$(nproc)" check; then
+            echo "=== tests/test-suite.log ==="
+            cat tests/test-suite.log || true
+            echo "=== tests/test-xorg-err.log ==="
+            cat tests/test-xorg-err.log || true
+            echo "=== tests/test-xclient-out.log ==="
+            cat tests/test-xclient-out.log || true
+            exit 1
+          fi
           make DESTDIR="$PKG" install
 
           # 既存の設定・証明書・状態ファイルは成果物に含めない
@@ -184,7 +194,7 @@ jobs:
             gh release create "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
               --repo "${{ github.repository }}" \
               --title "$RELEASE_TAG (aarch64)" \
-              --notes "Official xrdp $XRDP_TAG and xorgxrdp $XORGXRDP_TAG, built for Linux ARM64. Configuration and certificates are not included."
+              --notes "Official xrdp $XRDP_TAG and xorgxrdp $XORGXRDP_TAG, built for Linux ARM64. Configuration and cert                          ificates are not included."
           fi
 
   deploy:
