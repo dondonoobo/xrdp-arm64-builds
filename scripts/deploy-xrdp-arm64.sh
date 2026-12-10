@@ -59,6 +59,23 @@ tar --ignore-failed-read -cf "$BACKUP/replaced-files.tar" -C / -T "$BACKUP/manif
 tar -tf "$BACKUP/replaced-files.tar" | sort > "$BACKUP/existing-files.txt"
 comm -23 "$BACKUP/manifest.txt" "$BACKUP/existing-files.txt" > "$BACKUP/new-files.txt"
 
+stop_xrdp_services() {
+  systemctl stop xrdp.service xrdp-sesman.service || true
+  local attempt
+  for attempt in {1..20}; do
+    if ! pgrep -x xrdp >/dev/null && ! pgrep -x xrdp-sesman >/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  systemctl kill --kill-who=all xrdp.service xrdp-sesman.service || true
+  sleep 1
+  if pgrep -x xrdp >/dev/null || pgrep -x xrdp-sesman >/dev/null; then
+    echo "Failed to stop xrdp processes" >&2
+    return 1
+  fi
+}
+
 DEPLOYING=0
 restore_previous() {
   if [[ "$DEPLOYING" -eq 0 ]]; then
@@ -66,7 +83,7 @@ restore_previous() {
   fi
   trap - ERR
   echo "Deployment failed. Restoring the previous xrdp installation." >&2
-  systemctl stop xrdp.service >/dev/null 2>&1 || true
+  stop_xrdp_services || true
   while IFS= read -r path; do
     rm -f -- "/$path"
   done < "$BACKUP/new-files.txt"
@@ -86,7 +103,7 @@ restore_previous() {
 trap restore_previous ERR
 
 DEPLOYING=1
-systemctl stop xrdp.service
+stop_xrdp_services
 cp -a "$STAGE"/. /
 systemctl daemon-reload
 systemctl start xrdp.service
