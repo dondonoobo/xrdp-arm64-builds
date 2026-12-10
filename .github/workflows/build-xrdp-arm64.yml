@@ -194,7 +194,7 @@ jobs:
             gh release create "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
               --repo "${{ github.repository }}" \
               --title "$RELEASE_TAG (aarch64)" \
-              --notes "Official xrdp $XRDP_TAG and xorgxrdp $XORGXRDP_TAG, built for Linux ARM64. Configuration and cert                          ificates are not included."
+              --notes "Official xrdp $XRDP_TAG and xorgxrdp $XORGXRDP_TAG, built for Linux ARM64. Configuration and certificates are not included."
           fi
 
   deploy:
@@ -212,6 +212,8 @@ jobs:
       VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
       VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
     steps:
+      - uses: actions/checkout@v7.0.1
+
       - name: Tailscaleに接続
         uses: tailscale/github-action@v4.4.0
         with:
