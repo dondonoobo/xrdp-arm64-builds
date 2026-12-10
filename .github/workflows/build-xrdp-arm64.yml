@@ -1,0 +1,303 @@
+name: build-xrdp-arm64
+
+on:
+  workflow_dispatch:
+    inputs:
+      xrdp_tag:
+        description: "xrdpの安定版タグ"
+        required: true
+        default: "v0.10.7"
+      xorgxrdp_tag:
+        description: "xorgxrdpの安定版タグ"
+        required: true
+        default: "v0.10.5"
+  schedule:
+    # 毎日 18:17 UTC（日本時間 03:17）に確認
+    - cron: '17 18 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: xrdp-arm64-vps
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      xrdp_tag: ${{ steps.version.outputs.xrdp_tag }}
+      xorgxrdp_tag: ${{ steps.version.outputs.xorgxrdp_tag }}
+      build_required: ${{ steps.version.outputs.build_required }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: 対象バージョンを決定
+        id: version
+        env:
+          MANUAL_XRDP_TAG: ${{ inputs.xrdp_tag }}
+          MANUAL_XORGXRDP_TAG: ${{ inputs.xorgxrdp_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STATE_FILE=.xrdp-deployed-versions
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            XRDP_TAG="$MANUAL_XRDP_TAG"
+            XORGXRDP_TAG="$MANUAL_XORGXRDP_TAG"
+            REQUIRED=true
+          else
+            XRDP_TAG=$(gh api repos/neutrinolabs/xrdp/releases/latest --jq .tag_name)
+            XORGXRDP_TAG=$(gh api repos/neutrinolabs/xorgxrdp/releases/latest --jq .tag_name)
+            DEPLOYED_XRDP=$(sed -n 's/^xrdp=//p' "$STATE_FILE")
+            DEPLOYED_XORGXRDP=$(sed -n 's/^xorgxrdp=//p' "$STATE_FILE")
+            DEPLOYED_XRDP="${DEPLOYED_XRDP:-v0.10.6.1}"
+            DEPLOYED_XORGXRDP="${DEPLOYED_XORGXRDP:-v0.10.5}"
+            if [[ "$XRDP_TAG" == "$DEPLOYED_XRDP" && "$XORGXRDP_TAG" == "$DEPLOYED_XORGXRDP" ]]; then
+              REQUIRED=false
+            else
+              REQUIRED=true
+            fi
+            echo "Latest: $XRDP_TAG / $XORGXRDP_TAG"
+            echo "Deployed: $DEPLOYED_XRDP / $DEPLOYED_XORGXRDP"
+          fi
+          VERSION_RE='^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'
+          [[ "$XRDP_TAG" =~ $VERSION_RE ]]
+          [[ "$XORGXRDP_TAG" =~ $VERSION_RE ]]
+          echo "Build required: $REQUIRED"
+          {
+            echo "xrdp_tag=$XRDP_TAG"
+            echo "xorgxrdp_tag=$XORGXRDP_TAG"
+            echo "build_required=$REQUIRED"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve-version
+    if: needs.resolve-version.outputs.build_required == 'true'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 90
+    env:
+      XRDP_TAG: ${{ needs.resolve-version.outputs.xrdp_tag }}
+      XORGXRDP_TAG: ${{ needs.resolve-version.outputs.xorgxrdp_tag }}
+    steps:
+      - name: ビルド依存パッケージを導入
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config check libcmocka-dev nasm \
+            curl ca-certificates xz-utils \
+            libssl-dev libpam0g-dev libx11-dev libxfixes-dev libxrandr-dev \
+            libjpeg-dev libfuse3-dev libpixman-1-dev libx264-dev xserver-xorg-dev
+
+      - name: 公式ソースを取得して検証
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          mkdir -p src
+          cd src
+          download_asset() {
+            local repo="$1" tag="$2" file="$3" digest
+            echo "Downloading $repo $tag $file"
+            curl -fL --retry 3 \
+              "https://github.com/${repo}/releases/download/${tag}/${file}" -o "$file"
+            digest=$(gh api "repos/${repo}/releases/tags/${tag}" \
+              --jq ".assets[] | select(.name == \"${file}\") | .digest")
+            if [[ "$digest" == sha256:* ]]; then
+              printf '%s  %s\n' "${digest#sha256:}" "$file" | sha256sum -c -
+            else
+              echo "No SHA-256 digest is published for $file" >&2
+            fi
+          }
+          download_asset neutrinolabs/xrdp "$XRDP_TAG" "xrdp-${XRDP_VERSION}.tar.gz"
+          download_asset neutrinolabs/xorgxrdp "$XORGXRDP_TAG" "xorgxrdp-${XORGXRDP_VERSION}.tar.gz"
+
+      - name: xrdpとxorgxrdpをビルド
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          BASE="$RUNNER_TEMP/xrdp-build"
+          PKG="$BASE/pkg"
+          mkdir -p "$BASE/src" "$PKG"
+          tar -xzf "src/xrdp-${XRDP_VERSION}.tar.gz" -C "$BASE/src"
+          tar -xzf "src/xorgxrdp-${XORGXRDP_VERSION}.tar.gz" -C "$BASE/src"
+
+          cd "$BASE/src/xrdp-${XRDP_VERSION}"
+          ./configure \
+            --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+            --enable-x264 --enable-rfxcodec --enable-painter \
+            --enable-jpeg --enable-pixman --enable-fuse \
+            --enable-vsock --enable-ipv6
+          make -j"$(nproc)"
+          make -j"$(nproc)" check
+          make DESTDIR="$PKG" install
+
+          cd "$BASE/src/xorgxrdp-${XORGXRDP_VERSION}"
+          ./configure \
+            --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+            XRDP_CFLAGS="-I$BASE/src/xrdp-${XRDP_VERSION}/common"
+          make -j"$(nproc)"
+          make -j"$(nproc)" check
+          make DESTDIR="$PKG" install
+
+          # 既存の設定・証明書・状態ファイルは成果物に含めない
+          rm -rf "$PKG/etc" "$PKG/var" "$PKG/run"
+          install -d "$PKG/usr/share/xrdp-arm64-builds"
+          {
+            echo "xrdp=$XRDP_TAG"
+            echo "xorgxrdp=$XORGXRDP_TAG"
+            echo "architecture=aarch64"
+          } > "$PKG/usr/share/xrdp-arm64-builds/BUILD_INFO"
+
+      - name: 梱包して動作確認
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          ARCHIVE="xrdp-${XRDP_VERSION}-xorgxrdp-${XORGXRDP_VERSION}-aarch64.tar.xz"
+          tar -C "$RUNNER_TEMP/xrdp-build/pkg" -cJf "$ARCHIVE" .
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          TEST_DIR=$(mktemp -d)
+          tar -xJf "$ARCHIVE" -C "$TEST_DIR"
+          LD_LIBRARY_PATH="$TEST_DIR/usr/lib/xrdp" \
+            "$TEST_DIR/usr/sbin/xrdp" --version | grep -F "xrdp $XRDP_VERSION"
+          file "$TEST_DIR/usr/lib/xorg/modules/libxorgxrdp.so" | grep -F 'ARM aarch64'
+          rm -rf "$TEST_DIR"
+
+      - name: Releaseに公開（既存Releaseなら成果物を更新）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          RELEASE_TAG="xrdp-${XRDP_VERSION}-xorgxrdp-${XORGXRDP_VERSION}"
+          ARCHIVE="${RELEASE_TAG}-aarch64.tar.xz"
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber \
+              --repo "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
+              --repo "${{ github.repository }}" \
+              --title "$RELEASE_TAG (aarch64)" \
+              --notes "Official xrdp $XRDP_TAG and xorgxrdp $XORGXRDP_TAG, built for Linux ARM64. Configuration and certificates are not included."
+          fi
+
+  deploy:
+    needs: [resolve-version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      XRDP_TAG: ${{ needs.resolve-version.outputs.xrdp_tag }}
+      XORGXRDP_TAG: ${{ needs.resolve-version.outputs.xorgxrdp_tag }}
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER || 'ubuntu' }}
+      VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+    steps:
+      - name: Tailscaleに接続
+        uses: tailscale/github-action@v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.VPS_HOST }}
+
+      - name: Release成果物を取得
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          RELEASE_TAG="xrdp-${XRDP_VERSION}-xorgxrdp-${XORGXRDP_VERSION}"
+          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" \
+            --pattern "${RELEASE_TAG}-aarch64.tar.xz*" --dir dist
+          ls -lh dist
+
+      - name: VPS用のSSH設定
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9._-]+$ ]]
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$VPS_PORT" =~ ^[0-9]+$ ]]
+          (( VPS_PORT >= 1 && VPS_PORT <= 65535 ))
+          [[ "$VPS_HOST_KEY" == ssh-ed25519\ * ]]
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/blender-vps-deploy"
+          chmod 600 "$HOME/.ssh/blender-vps-deploy"
+          if [[ "$VPS_PORT" == 22 ]]; then
+            KNOWN_HOST="$VPS_HOST"
+          else
+            KNOWN_HOST="[$VPS_HOST]:$VPS_PORT"
+          fi
+          printf '%s %s\n' "$KNOWN_HOST" "$VPS_HOST_KEY" > "$HOME/.ssh/known_hosts"
+          cat > "$HOME/.ssh/config" <<EOF
+          Host xrdp-vps
+            HostName $VPS_HOST
+            User $VPS_USER
+            Port $VPS_PORT
+            IdentityFile $HOME/.ssh/blender-vps-deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+            ConnectTimeout 20
+          EOF
+          chmod 600 "$HOME/.ssh/config" "$HOME/.ssh/known_hosts"
+
+      - name: VPS接続とsudo権限を確認
+        run: ssh xrdp-vps 'sudo -n true && echo DEPLOY_SSH_OK'
+
+      - name: 成果物とデプロイスクリプトを転送
+        run: |
+          set -euo pipefail
+          scp dist/* scripts/deploy-xrdp-arm64.sh xrdp-vps:/tmp/
+
+      - name: VPSへインストール
+        run: |
+          set -euo pipefail
+          XRDP_VERSION="${XRDP_TAG#v}"
+          XORGXRDP_VERSION="${XORGXRDP_TAG#v}"
+          ssh xrdp-vps \
+            "sudo -n bash /tmp/deploy-xrdp-arm64.sh '$XRDP_VERSION' '$XORGXRDP_VERSION'"
+
+  record-version:
+    needs: [resolve-version, deploy]
+    if: needs.deploy.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      XRDP_TAG: ${{ needs.resolve-version.outputs.xrdp_tag }}
+      XORGXRDP_TAG: ${{ needs.resolve-version.outputs.xorgxrdp_tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: デプロイ成功版を記録
+        run: |
+          set -euo pipefail
+          STATE_FILE=.xrdp-deployed-versions
+          CURRENT_XRDP=$(sed -n 's/^xrdp=//p' "$STATE_FILE")
+          CURRENT_XORGXRDP=$(sed -n 's/^xorgxrdp=//p' "$STATE_FILE")
+          if [[ "$CURRENT_XRDP" == "$XRDP_TAG" && "$CURRENT_XORGXRDP" == "$XORGXRDP_TAG" ]]; then
+            echo "Deployed versions are already recorded"
+            exit 0
+          fi
+          {
+            echo "xrdp=$XRDP_TAG"
+            echo "xorgxrdp=$XORGXRDP_TAG"
+          } > "$STATE_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$STATE_FILE"
+          git commit -m "Update deployed xrdp versions to ${XRDP_TAG#v}/${XORGXRDP_TAG#v}"
+          git push
