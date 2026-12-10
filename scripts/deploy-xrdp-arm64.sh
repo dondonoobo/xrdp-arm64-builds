@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export LC_ALL=C
 
 XRDP_VERSION="${1:-}"
 XORGXRDP_VERSION="${2:-}"
