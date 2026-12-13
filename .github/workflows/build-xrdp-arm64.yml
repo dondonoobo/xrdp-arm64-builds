@@ -3,6 +3,11 @@ name: build-xrdp-arm64
 on:
   workflow_dispatch:
     inputs:
+      force_build:
+        description: "更新がなくても指定タグを強制ビルド"
+        required: false
+        type: boolean
+        default: false
       xrdp_tag:
         description: "xrdpの安定版タグ"
         required: true
@@ -36,13 +41,14 @@ jobs:
       - name: 対象バージョンを決定
         id: version
         env:
+          FORCE_BUILD: ${{ inputs.force_build }}
           MANUAL_XRDP_TAG: ${{ inputs.xrdp_tag }}
           MANUAL_XORGXRDP_TAG: ${{ inputs.xorgxrdp_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           STATE_FILE=.xrdp-deployed-versions
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$FORCE_BUILD" == "true" ]]; then
             XRDP_TAG="$MANUAL_XRDP_TAG"
             XORGXRDP_TAG="$MANUAL_XORGXRDP_TAG"
             REQUIRED=true

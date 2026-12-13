@@ -6,6 +6,7 @@
 
 - 毎時17分に両プロジェクトの最新安定版を確認
 - 変更がある場合だけ ARM64 ネイティブビルドと `make check` を実行
+- 手動実行も既定では更新時だけビルドし、`force_build=true` の場合は指定タグを強制再ビルド
 - GitHub Release にバイナリと SHA-256 を公開
 - Tailscale と SSH 経由で VPS に適用
 - 成功した場合だけ `.xrdp-deployed-versions` を更新
