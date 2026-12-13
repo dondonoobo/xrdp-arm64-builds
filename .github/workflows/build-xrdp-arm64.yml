@@ -12,8 +12,8 @@ on:
         required: true
         default: "v0.10.5"
   schedule:
-    # 毎日 18:17 UTC（日本時間 03:17）に確認
-    - cron: '17 18 * * *'
+    # 毎時17分に確認（更新がある場合だけビルド）
+    - cron: '17 * * * *'
 
 permissions:
   contents: write

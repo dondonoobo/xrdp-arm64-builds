@@ -4,7 +4,7 @@
 
 ## 動作
 
-- 毎日 03:17（日本時間）に両プロジェクトの最新安定版を確認
+- 毎時17分に両プロジェクトの最新安定版を確認
 - 変更がある場合だけ ARM64 ネイティブビルドと `make check` を実行
 - GitHub Release にバイナリと SHA-256 を公開
 - Tailscale と SSH 経由で VPS に適用
@@ -46,4 +46,4 @@ Tailscale OAuth クライアントには `auth_keys` の Write 権限と `tag:ci
 
 2台目にも同じデプロイ用公開鍵を `~/.ssh/authorized_keys` に登録し、`VPS2_HOST_KEY` には2台目の `/etc/ssh/ssh_host_ed25519_key.pub` を設定してください。`VPS2_HOST` には2台目の Tailscale IPv4 アドレスを指定します。カスタム ACL では `tag:ci` から両方の VPS の TCP 22 を許可してください。
 
-両方のデプロイが成功した場合だけ `.xrdp-deployed-versions` が更新されます。どちらかが失敗した場合は、翌日に両方が再試行されます。
+両方のデプロイが成功した場合だけ `.xrdp-deployed-versions` が更新されます。どちらかが失敗した場合は、次回の定期確認で両方が再試行されます。
