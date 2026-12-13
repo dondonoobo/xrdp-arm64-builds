@@ -16,9 +16,10 @@ on:
         description: "xorgxrdpの安定版タグ"
         required: true
         default: "v0.10.5"
-  schedule:
+    # schedule は外部の cron-job.org から叩くため不要
+    # schedule:
     # 毎時17分に確認（更新がある場合だけビルド）
-    - cron: '17 * * * *'
+    # - cron: '17 * * * *'
 
 permissions:
   contents: write
